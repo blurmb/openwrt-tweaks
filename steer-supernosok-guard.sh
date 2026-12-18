@@ -1,6 +1,6 @@
 #!/bin/sh
-# Keep both adjacent patches across Zapret Manager updates on OpenWrt.
-# Copy the script and both .patch files, then run sh steer-supernosok-guard.sh install.
+# Keep the adjacent patches across Zapret Manager and Steer updates on OpenWrt.
+# Copy the script and steer-supernosok-*.patch, then run sh steer-supernosok-guard.sh install.
 set -u
 umask 077
 
@@ -12,6 +12,9 @@ select_module() {
     case "$1" in
         steer1) patchfile=$dir/steer-supernosok-torrent.patch ;;
         steer2) patchfile=$dir/steer-supernosok-happ.patch ;;
+        fw4-torrent)
+            module=$root/usr/lib/steer/fw4-torrent
+            patchfile=$dir/steer-supernosok-fw4.patch ;;
     esac
 }
 runtime=${NOSOK_RUNTIME:-$root/tmp/zm-nosok-guard}
@@ -50,10 +53,14 @@ restore() {
     [ -s "$module" ] || return 3
     [ ! -L "$module" ] || return 2
     cp -p "$module" "$old" || return 1
-    if grep -q '_st_nosok_' "$old"; then
+    if grep -qE '_st_nosok_|# zm-nosok-guard:' "$old"; then
         compatible "$old" || return 2
         applied=$(digest "$old") || return 1
         return 0
+    fi
+    # Only modify the known Steer helper. A new release may support ZM itself.
+    if [ "${module##*/}" = fw4-torrent ]; then
+        [ "$(digest "$old")" = ee73e7a2a3cb7443ba7ef15b863833ba20388545600426a38383b81b0d53b9b3 ] || return 2
     fi
     # Work on a snapshot. Never copy an old version over a manager update.
     patch -s -f -F0 -r "$runtime/reject" -o "$new" "$old" "$patchfile" || return 2
@@ -93,12 +100,18 @@ poll_module() {
         fi
     fi
 }
+has_fw4_guard() {
+    [ -x "$root/usr/libexec/zm-steer-torrent-fw4" ] && [ -x "$root/usr/lib/steer/fw4-torrent" ]
+}
 watch() {
-    local last1= last2=
-    echo "SuperNosok: checking steer1.sh and steer2.sh every ${interval}s"
+    local last1= last2= lastfw=
+    echo "SuperNosok: checking Steer modules every ${interval}s"
     while :; do
         poll_module steer1 "$last1"; last1=$applied
         poll_module steer2 "$last2"; last2=$applied
+        if has_fw4_guard; then
+            poll_module fw4-torrent "$lastfw"; lastfw=$applied
+        fi
         pause "$interval"
     done
 }
@@ -126,13 +139,13 @@ install_service() (
     stage=$(mktemp -d /tmp/nosok-install.XXXXXX)
     trap 'rm -rf "$stage"' EXIT
     cp "$0" "$stage/guard.sh"
-    cp "$dir/steer-supernosok-happ.patch" "$dir/steer-supernosok-torrent.patch" "$stage/"
+    cp "$dir/steer-supernosok-happ.patch" "$dir/steer-supernosok-torrent.patch" "$dir/steer-supernosok-fw4.patch" "$stage/"
     write_init > "$stage/init"
     sh -n "$stage/init"
     NOSOK_RUNTIME="$stage/check" sh "$stage/guard.sh" check
     mkdir -p "$target"
     [ ! -f "$service" ] || "$service" stop
-    for name in guard.sh steer-supernosok-happ.patch steer-supernosok-torrent.patch; do
+    for name in guard.sh steer-supernosok-happ.patch steer-supernosok-torrent.patch steer-supernosok-fw4.patch; do
         cp "$stage/$name" "$target/$name.new"
         mv -f "$target/$name.new" "$target/$name"
     done
@@ -158,7 +171,7 @@ case "$action" in
         # Leave the currently patched module and subscription in place.
         [ -x "$service" ] || exit 1
         "$service" stop && "$service" disable || exit 1
-        rm -f "$service" "$target/guard.sh" "$target/steer-supernosok-happ.patch" "$target/steer-supernosok-torrent.patch"
+        rm -f "$service" "$target/guard.sh" "$target/steer-supernosok-happ.patch" "$target/steer-supernosok-torrent.patch" "$target/steer-supernosok-fw4.patch"
         rmdir "$target"
         exit $? ;;
     status)
@@ -169,7 +182,7 @@ case "$action" in
     check|once|watch) ;;
     *) echo "Usage: $0 [install|status|uninstall|check|once|watch]" >&2; exit 1 ;;
 esac
-[ -s "$dir/steer-supernosok-happ.patch" ] && [ -s "$dir/steer-supernosok-torrent.patch" ] || exit 1
+[ -s "$dir/steer-supernosok-happ.patch" ] && [ -s "$dir/steer-supernosok-torrent.patch" ] && [ -s "$dir/steer-supernosok-fw4.patch" ] || exit 1
 [ "$interval" -gt 0 ] && [ "$settle" -ge 0 ] || exit 1
 mkdir -p "$runtime" || exit 1
 exec 9>"$runtime/lock"
@@ -180,5 +193,9 @@ trap 'exit 1' HUP
 case "$action" in
     watch) watch ;;
     *) select_module steer1; once || exit $?
-       select_module steer2; once ;;
+       select_module steer2; once || exit $?
+       if has_fw4_guard; then
+           select_module fw4-torrent
+           once || { rc=$?; [ "$rc" = 2 ] || exit "$rc"; }
+       fi ;;
 esac

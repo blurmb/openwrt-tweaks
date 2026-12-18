@@ -66,4 +66,8 @@ sh test_setup_supernosok.sh
 modules=$(mktemp -d)
 ssh openwrt 'cd /opt/zapret-manager-luci/mod && tar -cf - steer1.sh steer2.sh' | tar -xf - -C "$modules"
 sh test_steer_supernosok_guard.sh "$modules/steer2.sh"
+ssh openwrt 'cat /usr/lib/steer/fw4-torrent' > "$modules/fw4-torrent"
+sh test_steer_fw4.sh "$modules/fw4-torrent"
 ```
+
+Последний тест проверяет разбор правил на примерах с защитной меткой и без неё. Он использует подставную команду nft и работает с копией скрипта Steer.
