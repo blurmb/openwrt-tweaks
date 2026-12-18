@@ -1,0 +1,17 @@
+# Never check in router state, captures or local credentials.
+*.body
+*.headers
+*.pcap*
+*.s2p
+*.tar
+*.tar.gz
+*.key
+*.pem
+.env*
+sub.*
+spec.json
+status.json
+settings.json
+config.json
+backup*/
+__pycache__/

@@ -1,0 +1,2 @@
+# Preserve context lines in unified diffs, including whitespace-only lines.
+*.patch -whitespace

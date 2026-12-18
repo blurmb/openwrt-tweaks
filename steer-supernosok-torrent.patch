@@ -1,0 +1,58 @@
+--- a/mod/steer1.sh
++++ b/mod/steer1.sh
+@@ -678,6 +678,28 @@
+ 	printf '%s' "$o"
+ }
+ 
++# Steer не принимает torrent у правил с srs. Раскрываем только наборы
++# без ограничений портов и протоколов, сохраняя исходные файлы панели.
++_st_nosok_srs() {
++	local file="$1" tmp ext dest
++	tmp="$(mktemp -d "$STL_TMP/nosok-srs.XXXXXX")" || return 1
++	if ! steer srs-read "$file" --out "$tmp/dom" --prefixes-out "$tmp/pfx" --meta-out "$tmp/meta" >&2 ||
++		[ -s "$tmp/meta" ] || { [ ! -s "$tmp/dom" ] && [ ! -s "$tmp/pfx" ]; }; then
++		rm -rf "$tmp"
++		return 1
++	fi
++	for ext in dom pfx; do
++		[ -s "$tmp/$ext" ] || continue
++		dest="$file.nosok.$ext"
++		if ! cmp -s "$tmp/$ext" "$dest"; then
++			cp "$tmp/$ext" "$dest.$$" && mv -f "$dest.$$" "$dest" || { rm -f "$dest.$$"; rm -rf "$tmp"; return 1; }
++		fi
++	done
++	[ ! -s "$tmp/dom" ] || dom="$dom${dom:+,}$(_stl_js "$file.nosok.dom")"
++	[ ! -s "$tmp/pfx" ] || pfx="$pfx${pfx:+,}$(_stl_js "$file.nosok.pfx")"
++	rm -rf "$tmp"
++}
++
+ _stl_spec() {
+ 	local tab k a b c d m lists="" rules="" outs="" lan="" lid="" lab="" srs="" dom="" pfx=""
+ 	local clients="" drules="" cid dout byp="" xd="" xp="" xc="" xr="" x="" dnsj="" dnsn="" dnt=""
+@@ -749,7 +771,12 @@
+ 				done < "$mf"
+ 				x="" ;;
+ 			svc) _stl_rule; lid="$(_stl_ident "${sec:+${sec}_}$a")"; lab="$(_stl_label "$b${sec:+ · ${sec#s}}" "${sec:+${sec}_}$a")"; svn="$b"; srs=""; dom=""; pfx=""; cu=""; [ "$a" = custom ] && cu=1 ;;
+-			srs) srs="$srs${srs:+,}$(_stl_js "$a")" ;;
++			srs)
++				if [ "$(_st_torrent)" = direct ] && [ -f "$ST_SEC_DIR/s2/nosok.source" ]; then
++					_st_nosok_srs "$a" && continue
++					echo "   ! SuperNosok: $a оставлен в SRS, исключение торрентов для него недоступно" >&2
++				fi
++				srs="$srs${srs:+,}$(_stl_js "$a")" ;;
+ 			dom) dom="$dom${dom:+,}$(_stl_js "$a")" ;;
+ 			pfx) pfx="$pfx${pfx:+,}$(_stl_js "$a")" ;;
+ 			xdom) xd="$xd${xd:+,}$(_stl_js "$a")" ;;
+@@ -824,6 +851,12 @@
+ 		rm -f "$STL_TMP/drop.$$"
+ 		[ -n "$rules" ] || return 2
+ 	fi
++	# Исключение только для отдельного выхода Молдовы. Общий резервный
++	# маршрут двух секций сохраняет режим direct.
++	if [ "$(_st_torrent)" = direct ] && grep -q '^torrent ' "$ST_SEC_DIR/s8/nosok.pool" 2>/dev/null; then
++		rules="$(printf '[%s]' "$rules" | jq -cj 'map(if .out == "zm_vpn8" then .torrent = "allow" else . end)')" || return 1
++		rules="${rules#?}"; rules="${rules%?}"
++	fi
+ 	[ -n "$clients" ] && clients="\"clients\":{$clients},"
+ 	if [ -n "$dnsn" ]; then
+ 		dnsj=""

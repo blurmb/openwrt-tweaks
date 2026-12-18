@@ -1,0 +1,120 @@
+--- a/mod/steer2.sh
++++ b/mod/steer2.sh
+@@ -1390,6 +1390,72 @@
+ 	printf ']'
+ }
+ 
++# Восемь секций с учётом WARP. Только на роутере с отмеченной подпиской.
++if [ -f "$ST_SEC_DIR/s2/nosok.source" ]; then
++	ST_SEC_MAX=8
++	ST_SEC_VPN_MAX=7
++fi
++
++# Одна загрузка в s2. Свои подписки и изменённые вручную списки не заменяем.
++_st_nosok_pool() (
++	local src="$1" pool file sum
++	umask 077
++	_st_bind "$2"
++	file="$ST_VDIR/nosok.pool"
++	[ -s "$file" ] && [ ! -s "$ST_SUB_URL" ] || return 0
++	read -r pool sum < "$file" || return 1
++	if [ -n "$sum" ]; then
++		[ -s "$ST_SUB" ] && [ "$(sha256sum < "$ST_SUB" | cut -d' ' -f1)" = "$sum" ] || return 0
++	fi
++	local tmp
++	tmp="$(mktemp "$ST_RUN/nosok.XXXXXX")" || return 1
++	trap 'rm -f "$tmp"' EXIT
++	jq -ce --arg pool "$pool" '
++		def flags: {
++			america: "🇨🇦 🇺🇸",
++			europe: "🇦🇹 🇧🇪 🇧🇬 🇨🇭 🇨🇿 🇩🇪 🇩🇰 🇪🇪 🇪🇸 🇫🇮 🇫🇷 🇬🇧 🇬🇷 🇭🇷 🇭🇺 🇮🇪 🇮🇸 🇮🇹 🇱🇹 🇱🇺 🇱🇻 🇲🇩 🇳🇱 🇳🇴 🇵🇱 🇵🇹 🇷🇴 🇷🇸 🇸🇪 🇸🇮 🇸🇰 🇺🇦",
++			asia: "🇯🇵 🇰🇷 🇭🇰 🇹🇼 🇸🇬 🇹🇭 🇰🇿 🇮🇳 🇮🇩 🇻🇳 🇲🇾 🇵🇭 🇨🇳 🇮🇱 🇦🇪 🇹🇷",
++			russia: "🇷🇺",
++			torrent: "🇲🇩"
++		};
++		map(select((.remarks // "") as $n |
++			if $pool == "gaming" then ($n | contains("[Игровой]"))
++			else ($n | contains("[Игровой]") | not) and
++				((flags[$pool] | split(" ")) | index($n[0:2]) != null)
++			end)) | select(length > 0)' "$src" > "$tmp" || return 1
++	cmp -s "$tmp" "$ST_SUB" && return 0
++	_st_sub_take "$tmp" || return 1
++	_st_sub_commit
++	sum="$(sha256sum < "$ST_SUB")" || return 1
++	printf '%s %s\n' "$pool" "${sum%% *}" > "$file.new" && mv -f "$file.new" "$file" || return 1
++	_st_sub_node_gone
++)
++
++_st_nosok_sync() {
++	local s
++	[ "$ST_SEC" = s2 ] && [ -f "$ST_VDIR/nosok.source" ] && _st_nosok_happ "$1" || return 0
++	for s in $(_st_secs); do
++		[ "$s" != s2 ] && [ "$(_st_sec_kind "$s")" = vpn ] && [ -s "$ST_SEC_DIR/$s/nosok.pool" ] || continue
++		_st_nosok_pool "$ST_SUB" "$s" || _rb_warn "SuperNosok: не удалось обновить секцию $s"
++	done
++}
++
++# SuperNosok: только для режима Happ. Не передаём HWID при редиректе.
++_st_nosok_happ() {
++	case "$1" in https://sub.supernosok.com/*) [ -f "$ST_SUB_URL.happ" ] ;; *) return 1 ;; esac
++}
++
++_st_nosok_get() (
++	umask 077
++	local url="$1" hwid="$2" code
++	shift 2
++	[ -n "$hwid" ] || hwid="$(_stl_t 10 steer sub-hwid | jsonfilter -e '@.hwid')"
++	case "$hwid" in ""|*[!A-Za-z0-9._:-]*) return 1 ;; esac
++	code="$(curl -q -gfsS -w '%{http_code}' --connect-timeout 10 --max-filesize 67108864 \
++		-A 'Happ/3.26.1' -H "X-HWID: $hwid" -H 'X-Device-OS: Android' \
++		-H 'X-Ver-OS: 15' -H 'X-Device-Model: SM-S931N' "$@" "$url" 2>/dev/null)" && [ "$code" = 200 ]
++)
++
+ _st_autogrp_sync() {
+ 	local quiet="$1" u t="$ST_RUN/ag.$$" n g dv
+ 	[ -s "$ST_SUB_URL" ] || { rm -f "$ST_SUB_GRPS" "$ST_SUB_GRPS.chk" "$ST_SUB_GRPS.all" "$ST_SUB_GRPS.v2" "$ST_SUB_GRP"; return 0; }
+@@ -1403,7 +1469,11 @@
+ 		_st_sub_vpn_dev && dv="$ST_SUB_VPN_DEV" && _st_sub_route_on "$dv" "$u" && vm=1 || { [ -n "$quiet" ] || echo "   ! Группы АВТО через VPN не обновились: $(_st_sub_via_err) — остались прежними"; return 1; }
+ 	fi
+ 	rm -f "$t"
+-	curl ${vm:+-4} -fsSL --compressed -m 25 --connect-timeout 10 --max-redirs 10 -b "" ${vm:+--interface $dv} -A "Happ/1.0.0" ${ST_SUB_RESOLVE:+$ST_SUB_RESOLVE} -o "$t" "$u" 2>/dev/null || rm -f "$t"
++	if _st_nosok_happ "$u"; then
++		_st_nosok_get "$u" "" -m 25 ${vm:+-4 --interface $dv} ${ST_SUB_RESOLVE:+$ST_SUB_RESOLVE} -o "$t" || rm -f "$t"
++	else
++		curl ${vm:+-4} -fsSL --compressed -m 25 --connect-timeout 10 --max-redirs 10 -b "" ${vm:+--interface $dv} -A "Happ/1.0.0" ${ST_SUB_RESOLVE:+$ST_SUB_RESOLVE} -o "$t" "$u" 2>/dev/null || rm -f "$t"
++	fi
+ 	[ -n "$vm" ] && _st_sub_route_off
+ 	_st_bom_strip "$t"
+ 	if [ ! -s "$t" ]; then
+@@ -1821,6 +1891,10 @@
+ 
+ _st_sub_get() {
+ 	local c
++	if _st_nosok_happ "$1"; then
++		_st_sub_curl curl "" "$@" happ
++		return $?
++	fi
+ 	if [ -f "$ST_SUB_URL.happ" ] && c="$(_zm_bin curl)"; then
+ 		_st_sub_happ_prep
+ 		echo "   · Подписку качаем как для Happ"
+@@ -1841,7 +1915,11 @@
+ 	ua="steer/$(stl_version)"; [ "$6" = happ ] && ua="Happ/1.0.0"
+ 	for try in "$u" "${u%/}/json"; do
+ 		rm -f "$t" "$h"
+-		if [ -n "$id" ]; then
++		if _st_nosok_happ "$u"; then
++			if ! _st_nosok_get "$u" "$id" -m 60 $v4 $ifa ${ST_SUB_RESOLVE:+$ST_SUB_RESOLVE} -D "$h" -o "$t" || [ ! -s "$t" ]; then
++				rm -f "$t" "$h"; STL_SUB_ERR="SuperNosok не вернул подписку Happ"; return 1
++			fi
++		elif [ -n "$id" ]; then
+ 			"$c" -fsSL --compressed -m 60 --connect-timeout 10 --max-redirs 10 --max-filesize 67108864 -b "" $v4 $ifa ${ST_SUB_RESOLVE:+$ST_SUB_RESOLVE} -A "$ua" \
+ 				-H "x-hwid: $id" -H "x-device-os: $os" -H "x-ver-os: $os" -H "x-device-model: $md" -D "$h" -o "$t" "$try" 2>/dev/null || rm -f "$t"
+ 		fi
+@@ -1938,6 +2016,7 @@
+ 	chmod 600 "$ST_SUB_URL"
+ 	if [ -n "$STL_SUB_TITLE" ]; then printf '%s\n' "$STL_SUB_TITLE" > "$ST_SUB_TITLE"; else rm -f "$ST_SUB_TITLE"; fi
+ 	_rb_say "Подписка «$(_st_sub_label)» скачана"
++	_st_nosok_sync "$1"
+ 	_st_autogrp_sync
+ 	_st_sub_node_gone
+ }

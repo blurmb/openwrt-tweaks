@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+umask 077
+r=/tmp/warp-fallback
+cfg=/etc/warp-fallback/config.json
+reject() { printf '{"error":"%s"}\n' "$1"; exit 0; }
+[ -f "$cfg" ] && [ -d "$r" ] || reject 'Служба ещё не запущена'
+alive=false
+if [ -f "$r/pid" ] && kill -0 "$(cat "$r/pid")" 2>/dev/null; then alive=true; fi
+if [ "${1-}" = status ]; then
+    [ -s "$r/state" ] || reject 'Балансировщик запускается'
+    total=0 done_count=0
+    if [ -f "$r/current/jobs" ]; then
+        total=$(wc -l < "$r/current/jobs" 2>/dev/null || echo 0)
+        done_count=$(ls "$r/current/done" 2>/dev/null | wc -l)
+    fi
+    jq -c --slurpfile cfg "$cfg" --argjson alive "$alive" --argjson total "$total" --argjson done "$done_count" '
+        .enabled=$cfg[0].enabled | .sections |= map(.mode=($cfg[0].modes[.id]//"manual") | {id,name,mode,node,proto,via,paths,reason,checked}) |
+        .nodes |= map({name,proto,checked,paths}) | del(.routes) |
+        .progress={total:$total,done:$done} | .busy=($total>0) |
+        if $alive then . else .error="Служба Steer остановлена" end' "$r/state"
+    exit
+fi
+[ "$alive" = true ] || reject 'Служба Steer остановлена'
+exec 8>"$r/rpc.lock"
+flock -n 8 || reject 'Команда уже выполняется'
+arg=${2-}
+case "${1-}" in
+    mode)
+        id=${arg%%|*}; mode=${arg#*|}
+        case "$id" in
+            all) case "$mode" in off|auto) ;; *) reject 'Неизвестный режим' ;; esac ;;
+            s[2-8]) case "$mode" in auto|manual|direct|fastest|zmwarp|zmwarp2|zmwarp3) ;; *) reject 'Неизвестный режим' ;; esac ;;
+            *) reject 'Неизвестная секция' ;;
+        esac
+        jq -ce --arg id "$id" --arg m "$mode" 'if $id=="all" then .enabled=($m=="auto") else .modes[$id]=$m end' "$cfg" > "$cfg.new"
+        mv "$cfg.new" "$cfg"
+        : > "$r/refresh" ;;
+    probe)
+        case "$arg" in all|s[2-8]) ;; *) reject 'Неизвестная секция' ;; esac
+        [ ! -f "$r/current/jobs" ] && [ ! -f "$r/request" ] || reject 'Замер уже идёт'
+        printf '%s\n' "$arg" > "$r/request.new"; mv "$r/request.new" "$r/request" ;;
+    *) reject 'Неизвестная команда' ;;
+esac
+echo '{"ok":true}'

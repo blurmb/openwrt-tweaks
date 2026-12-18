@@ -1,0 +1,4 @@
+s2 t_docker
+s3 c_b4geoip_taketwo c_b4geoip_ubisoft t_origin
+s4 t_openai t_anthropic t_google_ai t_xai t_openrouter t_cursor t_perplexity t_copilot t_midjourney t_elevenlabs t_huggingface t_ai_video t_ai_cloud_gpu
+s5 t_spotify t_soundcloud_music t_streaming_west t_freelance_remote t_edtech_learning t_travel_booking tiktok

@@ -1,0 +1,20 @@
+#!/bin/sh
+# A pure transform of the user spec and Steer's versioned plugin settings.
+set -eu
+file=${STEER_PLUGIN_CONF:?}/settings.json
+[ -s "$file" ] || exec cat
+exec jq -c --slurpfile config "$file" '
+  reduce (($config[0].routes // {}) | to_entries[]) as $entry (.;
+    $entry.key as $key | $entry.value as $r | $r.id[1:] as $n |
+    if (["s2","s3","s4","s5","s6","s7","s8"] | index($r.id)) != null
+      and (["zm_vpn"+$n,"zmv"+$n+"_vless","zmv"+$n+"_hy2"] | index($key)) != null
+      and .outputs[$key].kind == "tunnel"
+      and .outputs[$key].subscription == ("/etc/zm-steer/sec/"+$r.id+"/sub.txt")
+      and (.outputs[$key].over // "direct") == $r.base
+    then
+      if $r.via == "direct" then del(.outputs[$key].over)
+      elif (["zmwarp","zmwarp2","zmwarp3"] | index($r.via)) != null
+        and .outputs[$r.via].kind == "interface" and .outputs[$r.via].device == $r.via
+      then .outputs[$key].over = $r.via
+      else . end
+    else . end)'

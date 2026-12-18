@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "warp-fallback",
+  "version": "1.0.0",
+  "name": "WARP · резервный маршрут",
+  "description": "Проверяет доступность VPN и переключает проблемные выходы на WARP.",
+  "compat": { "steer-api": "^1.5" },
+  "arch": "all",
+  "requires": {
+    "plugins": { "warpbox": "^2.7" },
+    "kernel": [
+      "/usr/libexec/warp-fallback/manager.sh",
+      "/usr/sbin/steer-tools",
+      "/usr/bin/jq",
+      "/usr/bin/flock",
+      "/bin/busybox",
+      "/bin/sh"
+    ]
+  },
+  "permissions": [
+    "ctl",
+    "http",
+    "fs:/opt/zapret-manager-luci/backend.sh",
+    "fs:/www/luci-static/resources/view/zapret-manager/steer.js",
+    "fs:/tmp/warp-fallback",
+    "fs:/etc/warp-fallback",
+    "spec.transform",
+    "fs:/usr/libexec/warp-fallback/"
+  ],
+  "keep": ["/usr/libexec/warp-fallback/", "/etc/warp-fallback/"],
+  "steer": {
+    "settings": "restart",
+    "hooks": { "pre_apply": { "prog": "bin/prepare" } },
+    "services": [
+      { "name": "warp-fallback", "prog": "bin/launch" }
+    ]
+  }
+}

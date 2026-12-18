@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+manager=/usr/libexec/warp-fallback/manager.sh
+[ "${STEER_EVENT_FD:-}" = 3 ] || exit 2
+printf '{"ev":"hello","api":"1.5","ver":"%s","mod":"%s"}\n' \
+    "$STEER_PLUGIN_VERSION" "$STEER_PLUGIN_ID" >&3
+
+for cmd in "$manager" /usr/bin/jq /usr/sbin/steer /usr/sbin/steer-tools /usr/bin/flock /bin/busybox; do
+    if [ ! -x "$cmd" ]; then
+        printf 'Не найден исполняемый файл %s\n' "$cmd" >&2
+        printf '{"ev":"down","why":"missing executable"}\n' >&3
+        exit 2
+    fi
+done
+
+printf '{"ev":"ready"}\n' >&3
+exec "$manager" watch
